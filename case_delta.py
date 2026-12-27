@@ -2,6 +2,8 @@
 
 import argparse
 import json
+import os
+import re
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -11,7 +13,7 @@ def tag(element):
     return element.tag.rsplit("}", 1)[-1]
 
 
-def read_report(path):
+def read_xml(path):
     root = ET.parse(path).getroot()
     if tag(root) not in {"testsuite", "testsuites"}:
         raise ValueError(f"{path}: expected a JUnit testsuite or testsuites")
@@ -41,6 +43,33 @@ def read_report(path):
     return results
 
 
+def read_report(path):
+    path = Path(path)
+    if not path.is_dir():
+        return read_xml(path)
+
+    results = {}
+    sources = {}
+    # Never silently compare a partial directory if a subfolder is unreadable.
+    def raise_error(error):
+        raise error
+
+    for folder, dirs, files in os.walk(path, onerror=raise_error):
+        dirs.sort()
+        for filename in sorted(files):
+            if not filename.lower().endswith(".xml"):
+                continue
+            report = Path(folder) / filename
+            for key, status in read_xml(report).items():
+                if key in results:
+                    raise ValueError(f"duplicate test {key!r} in {sources[key]} and {report}")
+                results[key] = status
+                sources[key] = report
+    if not results:
+        raise ValueError(f"{path}: no XML reports found")
+    return results
+
+
 def compare(before, after):
     changes = []
     for key in sorted(before.keys() | after.keys()):
@@ -54,11 +83,37 @@ def compare(before, after):
     return changes
 
 
+def case_label(row):
+    return "::".join(filter(None, (row["suite"], row["classname"], row["name"])))
+
+
+def print_markdown(changes):
+    failures = sum(row["after"] == "failed" for row in changes)
+    print("### Test changes\n")
+    print(f"New failures: **{failures}** / Total changes: **{len(changes)}**")
+    if changes:
+        print("\n| Test | Before | After |")
+        print("| --- | --- | --- |")
+        for row in changes:
+            label = " ".join(case_label(row).splitlines())
+            # Keep Markdown in parameterized test names literal inside the table.
+            longest = max(map(len, re.findall(r"`+", label)), default=0)
+            fence = "`" * (longest + 1)
+            safe = label.replace("|", r"\|")
+            print(f"| {fence} {safe} {fence} | {row['before']} | {row['after']} |")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("baseline", type=Path)
-    parser.add_argument("current", type=Path)
-    parser.add_argument("--json", action="store_true", help="emit a JSON array")
+    parser.add_argument("baseline", type=Path, help="previous XML report or directory")
+    parser.add_argument("current", type=Path, help="current XML report or directory")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true", help="emit a JSON array")
+    output.add_argument("--markdown", action="store_true", help="write a Markdown summary")
+    parser.add_argument("--fail-on-missing", action="store_true",
+                        help="also fail if a baseline test disappears")
+    parser.add_argument("--fail-on-skipped", action="store_true",
+                        help="also fail on newly skipped tests")
     args = parser.parse_args(argv)
     try:
         changes = compare(read_report(args.baseline), read_report(args.current))
@@ -67,13 +122,20 @@ def main(argv=None):
         return 2
     if args.json:
         print(json.dumps(changes, indent=2))
+    elif args.markdown:
+        print_markdown(changes)
     elif not changes:
         print("No status changes.")
     else:
         for row in changes:
-            label = "::".join(filter(None, (row["suite"], row["classname"], row["name"])))
-            print(f"{row['before']} -> {row['after']}  {label}")
-    return int(any(row["after"] == "failed" for row in changes))
+            print(f"{row['before']} -> {row['after']}  {case_label(row)}")
+
+    blocking = {"failed"}
+    if args.fail_on_missing:
+        blocking.add("absent")
+    if args.fail_on_skipped:
+        blocking.add("skipped")
+    return int(any(row["after"] in blocking for row in changes))
 
 
 if __name__ == "__main__":

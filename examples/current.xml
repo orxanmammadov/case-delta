@@ -1,0 +1,5 @@
+<testsuite name="checkout">
+  <testcase name="refund"/>
+  <testcase name="tax"><failure/></testcase>
+  <testcase name="apply_coupon"><failure/></testcase>
+</testsuite>

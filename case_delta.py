@@ -103,6 +103,15 @@ def print_markdown(changes):
             print(f"| {fence} {safe} {fence} | {row['before']} | {row['after']} |")
 
 
+def comparison_status(changes, fail_on_missing, fail_on_skipped):
+    blocking = {"failed"}
+    if fail_on_missing:
+        blocking.add("absent")
+    if fail_on_skipped:
+        blocking.add("skipped")
+    return int(any(row["after"] in blocking for row in changes))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("baseline", type=Path, help="previous XML report or directory")
@@ -130,12 +139,7 @@ def main(argv=None):
         for row in changes:
             print(f"{row['before']} -> {row['after']}  {case_label(row)}")
 
-    blocking = {"failed"}
-    if args.fail_on_missing:
-        blocking.add("absent")
-    if args.fail_on_skipped:
-        blocking.add("skipped")
-    return int(any(row["after"] in blocking for row in changes))
+    return comparison_status(changes, args.fail_on_missing, args.fail_on_skipped)
 
 
 if __name__ == "__main__":

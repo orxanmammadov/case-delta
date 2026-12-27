@@ -10,3 +10,28 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest -v
+      - name: Compare identical reports
+        id: stable
+        uses: ./
+        with:
+          baseline: examples/base.xml
+          current: examples/base.xml
+      - name: Detect the sample regression
+        id: regression
+        uses: ./
+        continue-on-error: true
+        with:
+          baseline: examples/base.xml
+          current: examples/current.xml
+      - name: Check outcomes and counts
+        if: always()
+        env:
+          STABLE_CHANGES: ${{ steps.stable.outputs.changes }}
+          RESULT: ${{ steps.regression.outcome }}
+          FAILURES: ${{ steps.regression.outputs.new-failures }}
+          CHANGES: ${{ steps.regression.outputs.changes }}
+        run: |
+          test "$STABLE_CHANGES" = 0
+          test "$RESULT" = failure
+          test "$FAILURES" = 1
+          test "$CHANGES" = 2

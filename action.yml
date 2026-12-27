@@ -1,0 +1,36 @@
+name: Case Delta JUnit comparison
+description: Compare JUnit reports, summarize status changes and fail on new test failures.
+branding:
+  icon: check-square
+  color: blue
+inputs:
+  baseline:
+    description: Previous JUnit XML file or directory
+    required: true
+  current:
+    description: Current JUnit XML file or directory
+    required: true
+  fail-on-missing:
+    description: Fail when a baseline test disappears
+    default: 'false'
+  fail-on-skipped:
+    description: Fail on newly skipped tests
+    default: 'false'
+outputs:
+  new-failures:
+    description: Number of newly failing tests
+    value: ${{ steps.compare.outputs.new-failures }}
+  changes:
+    description: Number of tests with changed status
+    value: ${{ steps.compare.outputs.changes }}
+runs:
+  using: composite
+  steps:
+    - id: compare
+      shell: bash
+      env:
+        CASE_BASELINE: ${{ inputs.baseline }}
+        CASE_CURRENT: ${{ inputs.current }}
+        CASE_FAIL_MISSING: ${{ inputs.fail-on-missing }}
+        CASE_FAIL_SKIPPED: ${{ inputs.fail-on-skipped }}
+      run: python3 -E -s "$GITHUB_ACTION_PATH/action.py"

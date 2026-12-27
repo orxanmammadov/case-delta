@@ -1,5 +1,5 @@
 <testsuite name="checkout">
   <testcase name="refund"/>
   <testcase name="tax"><failure/></testcase>
-  <testcase name="apply_coupon"><failure/></testcase>
+  <testcase name="apply_coupon"><failure message="expected total 90, got 100"/></testcase>
 </testsuite>

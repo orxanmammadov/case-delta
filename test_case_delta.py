@@ -72,6 +72,18 @@ class ReportTests(unittest.TestCase):
         self.assertEqual([(r["name"], r["after"]) for r in rows],
                          [("apply_coupon", "failed"), ("refund", "passed")])
 
+    def test_failure_messages(self):
+        old = '<testsuite><testcase name="a"/><testcase name="b"/><testcase name="c"/></testsuite>'
+        new = ('<testsuite><testcase name="a"><failure message="expected `1`&#10;more"/></testcase>'
+               '<testcase name="b"><error>\n  Boom\n  at x\n</error></testcase>'
+               '<testcase name="c"><failure/></testcase></testsuite>')
+        rows = self.run_reports(old, new, 1)
+        self.assertEqual([r["message"] for r in rows], ["expected `1`", "Boom", None])
+        text = self.run_reports(old, new, 1, "--markdown")
+        self.assertIn("- ` a `: `` expected `1` ``", text)
+        self.assertNotIn("` c `:", text)
+        self.assertEqual([r["message"] for r in self.run_reports(new, old, 0)], [None] * 3)
+
     def test_missing_and_skipped_cases_are_distinct(self):
         old = '<testsuite><testcase name="a"><error/></testcase><testcase name="b"/></testsuite>'
         new = '<testsuite><testcase name="a"><skipped/></testcase></testsuite>'

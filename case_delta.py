@@ -13,7 +13,18 @@ def tag(element):
     return element.tag.rsplit("}", 1)[-1]
 
 
-def read_xml(path):
+def reason(case):
+    """The first line of the failure message, for people who read the comparison."""
+    for child in case:
+        if tag(child) in {"failure", "error"}:
+            text = (child.get("message") or child.text or "").strip()
+            if text:
+                line = text.splitlines()[0].strip()
+                return line if len(line) <= 200 else line[:199] + "…"
+    return None
+
+
+def read_xml(path, reasons=None):
     root = ET.parse(path).getroot()
     if tag(root) not in {"testsuite", "testsuites"}:
         raise ValueError(f"{path}: expected a JUnit testsuite or testsuites")
@@ -34,6 +45,8 @@ def read_xml(path):
             children = {tag(child) for child in case}
             if children & {"failure", "error"}:
                 results[key] = "failed"
+                if reasons is not None:
+                    reasons[key] = reason(case)
             elif "skipped" in children:
                 results[key] = "skipped"
             else:
@@ -43,10 +56,11 @@ def read_xml(path):
     return results
 
 
-def read_report(path):
+def read_report(path, reasons=None):
+    """Statuses by test. "reasons" collects the messages of failed tests."""
     path = Path(path)
     if not path.is_dir():
-        return read_xml(path)
+        return read_xml(path, reasons)
 
     results = {}
     sources = {}
@@ -60,7 +74,7 @@ def read_report(path):
             if not filename.lower().endswith(".xml"):
                 continue
             report = Path(folder) / filename
-            for key, status in read_xml(report).items():
+            for key, status in read_xml(report, reasons).items():
                 if key in results:
                     raise ValueError(f"duplicate test {key!r} in {sources[key]} and {report}")
                 results[key] = status
@@ -70,7 +84,7 @@ def read_report(path):
     return results
 
 
-def compare(before, after):
+def compare(before, after, reasons=None):
     changes = []
     for key in sorted(before.keys() | after.keys()):
         old = before.get(key, "absent")
@@ -79,12 +93,19 @@ def compare(before, after):
             continue
         suite, classname, name = key
         changes.append(dict(suite=suite, classname=classname, name=name,
-                            before=old, after=new))
+                            before=old, after=new, message=(reasons or {}).get(key)))
     return changes
 
 
 def case_label(row):
     return "::".join(filter(None, (row["suite"], row["classname"], row["name"])))
+
+
+def code(text):
+    """Keep Markdown in names and messages literal."""
+    longest = max(map(len, re.findall(r"`+", text)), default=0)
+    fence = "`" * (longest + 1)
+    return f"{fence} {text} {fence}"
 
 
 def print_markdown(changes):
@@ -96,11 +117,13 @@ def print_markdown(changes):
         print("| --- | --- | --- |")
         for row in changes:
             label = " ".join(case_label(row).splitlines())
-            # Keep Markdown in parameterized test names literal inside the table.
-            longest = max(map(len, re.findall(r"`+", label)), default=0)
-            fence = "`" * (longest + 1)
-            safe = label.replace("|", r"\|")
-            print(f"| {fence} {safe} {fence} | {row['before']} | {row['after']} |")
+            safe = code(label).replace("|", r"\|")
+            print(f"| {safe} | {row['before']} | {row['after']} |")
+    failed = [row for row in changes if row["after"] == "failed" and row.get("message")]
+    if failed:
+        print("\n**Why they fail**\n")
+        for row in failed:
+            print(f"- {code(' '.join(case_label(row).splitlines()))}: {code(row['message'])}")
 
 
 def comparison_status(changes, fail_on_missing, fail_on_skipped):
@@ -125,7 +148,8 @@ def main(argv=None):
                         help="also fail on newly skipped tests")
     args = parser.parse_args(argv)
     try:
-        changes = compare(read_report(args.baseline), read_report(args.current))
+        reasons = {}
+        changes = compare(read_report(args.baseline), read_report(args.current, reasons), reasons)
     except (ET.ParseError, OSError, ValueError, LookupError) as error:
         print(f"case-delta: {error}", file=sys.stderr)
         return 2
@@ -138,6 +162,8 @@ def main(argv=None):
     else:
         for row in changes:
             print(f"{row['before']} -> {row['after']}  {case_label(row)}")
+            if row["message"]:
+                print(f"                  {row['message']}")
 
     return comparison_status(changes, args.fail_on_missing, args.fail_on_skipped)
 

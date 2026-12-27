@@ -1,6 +1,6 @@
 # case-delta
 
-[![CI](https://github.com/orxanmammadov/case-delta/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/orxanmammadov/case-delta/actions/workflows/tests.yml)
+[![CI](https://github.com/orxanmammadov/case-delta/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/orxanmammadov/case-delta/actions/workflows/tests.yml) [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 Compare JUnit XML reports in CI. Fail the job when a test starts failing, even if a different test recovered and the total failure count stayed the same.
 
@@ -17,6 +17,53 @@ Add this step after your job has produced or downloaded both reports. The action
 ```
 
 The action adds a Markdown table to the job summary when tests change. A newly failing test fails the step. An unreadable or ambiguous report also fails the step. If the test runner itself exits early, make sure your workflow still reaches the comparison step.
+
+### Where the baseline comes from
+
+This complete workflow keeps the report of the main branch in the Actions cache and compares every pull request with it. Replace the `pytest` line with your own test command.
+
+```yaml
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: pip install pytest
+      # Known failures must not stop the job before the comparison.
+      - run: pytest --junitxml=current.xml || test -s current.xml
+
+      - name: Restore the report of the main branch
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@v6
+        with:
+          path: baseline.xml
+          key: junit-${{ github.sha }}
+          restore-keys: junit-
+      - name: Check for new failures
+        if: github.event_name == 'pull_request' && hashFiles('baseline.xml') != ''
+        uses: orxanmammadov/case-delta@v1
+        with:
+          baseline: baseline.xml
+          current: current.xml
+
+      - if: github.event_name == 'push'
+        run: cp current.xml baseline.xml
+      - name: Save the report of the main branch
+        if: github.event_name == 'push'
+        uses: actions/cache/save@v6
+        with:
+          path: baseline.xml
+          key: junit-${{ github.sha }}
+```
+
+The first pull request needs one run on `main` before it. Until then the comparison is skipped. The job turns red only for new failures, so read the test step for the ones you already have.
 
 ### Compare multiple reports and read the counts
 
@@ -44,7 +91,15 @@ This example uses reports already present in the workspace. It also treats missi
 
 ## Try the CLI
 
-From a checkout of this repository, run the example with Python 3.10+.
+Run it without installing anything, with [uv](https://docs.astral.sh/uv/):
+
+```sh
+uvx --from git+https://github.com/orxanmammadov/case-delta case-delta baseline.xml current.xml
+```
+
+Or install it with `pipx install git+https://github.com/orxanmammadov/case-delta`. It needs Python 3.10+ and nothing else.
+
+From a checkout of this repository, run the example:
 
 ```sh
 python case_delta.py examples/base.xml examples/current.xml
@@ -52,6 +107,7 @@ python case_delta.py examples/base.xml examples/current.xml
 
 ```text
 passed -> failed  checkout::apply_coupon
+                  expected total 90, got 100
 failed -> passed  checkout::refund
 ```
 
@@ -87,6 +143,10 @@ python case_delta.py baseline.xml current.xml --json > changes.json
 | 1 | A new failure or a change blocked by the selected flags |
 | 2 | Invalid arguments, unreadable, empty or ambiguous report |
 
-Cases match by immediate suite name, class name and test name. Keep those stable between runs. Duplicate identities are rejected, so consolidate retries first. Both errors and failures count as failed. Skipped and absent cases are reported separately. Durations and failure messages are ignored.
+Cases match by immediate suite name, class name and test name. Keep those stable between runs. Duplicate identities are rejected, so consolidate retries first. Both errors and failures count as failed. Skipped and absent cases are reported separately. Durations are ignored. The first line of a failure message is shown but never compared.
 
 Run the tests with `python -m unittest -v`.
+
+## License
+
+[MIT](LICENSE)

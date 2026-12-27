@@ -20,7 +20,9 @@ def run(env):
             raise ValueError("baseline and current are both required")
         missing = flag(env["CASE_FAIL_MISSING"], "fail-on-missing")
         skipped = flag(env["CASE_FAIL_SKIPPED"], "fail-on-skipped")
-        changes = compare(read_report(env["CASE_BASELINE"]), read_report(env["CASE_CURRENT"]))
+        reasons = {}
+        changes = compare(read_report(env["CASE_BASELINE"]),
+                          read_report(env["CASE_CURRENT"], reasons), reasons)
         failures = sum(row["after"] == "failed" for row in changes)
         with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             print(f"new-failures={failures}", file=output)
